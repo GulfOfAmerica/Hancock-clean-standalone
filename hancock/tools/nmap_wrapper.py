@@ -5,20 +5,22 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
-from typing import Sequence
+from collections.abc import Sequence
 
-_SAFE_TARGET = re.compile(r"^[A-Za-z0-9_.:\-]+$")
+_SAFE_TARGET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
 _ALLOWED_FLAGS = {
     "-sV", "-sS", "-sT", "-Pn", "-T2", "-T3", "-T4", "-F", "-p-",
 }
 
 
 def run_nmap(target: str, extra_flags: Sequence[str] | None = None, timeout: int = 120) -> str:
-    if not target or not _SAFE_TARGET.match(target):
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+    if not target or target.startswith("-") or not _SAFE_TARGET.match(target):
         raise ValueError("invalid or missing target")
     flags: list[str] = []
     for f in extra_flags or ("-sV", "-T3"):
-        if f.startswith("-p") and re.fullmatch(r"-p[0-9,\-]+", f):
+        if f.startswith("-p") and re.fullmatch(r"-p[0-9,-]+", f):
             flags.append(f)
             continue
         if f not in _ALLOWED_FLAGS:
@@ -26,7 +28,7 @@ def run_nmap(target: str, extra_flags: Sequence[str] | None = None, timeout: int
         flags.append(f)
     if not shutil.which("nmap"):
         raise RuntimeError("nmap binary not found on PATH")
-    cmd = ["nmap", *flags, target]
+    cmd = ["nmap", *flags, "--", target]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
     out = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode != 0:

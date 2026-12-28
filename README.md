@@ -1,5 +1,7 @@
 # Hancock — CyberViser AI Security Co-Pilot (clean rewrite)
 
+[![CI](https://github.com/GulfOfAmerica/Hancock-clean-standalone/actions/workflows/ci.yml/badge.svg)](https://github.com/GulfOfAmerica/Hancock-clean-standalone/actions/workflows/ci.yml)
+
 Lean FastAPI package for Johnny Watters / 0ai-Cyberviser. Not a dump of the 250k-line notebook tree.
 
 Reference (read-only): https://github.com/0ai-Cyberviser/Hancock · Docs site: https://cyberviser.github.io/Hancock/
@@ -94,3 +96,11 @@ nvidia-smi -l 5
 ## License
 
 Apache-2.0 — see `LICENSE`.
+
+## Testing & Lint
+
+```bash
+pip install -r requirements.txt ruff && pip install -e .
+ruff check hancock tests
+pytest -q
+```

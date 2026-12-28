@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import time
 from collections import defaultdict, deque
 
@@ -12,8 +13,13 @@ class RateLimiter:
     def __init__(self) -> None:
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
+    def reset(self) -> None:
+        self._hits.clear()
+
     def check(self, key: str, limit: int, window_s: float = 60.0) -> None:
-        now = time.time()
+        if limit <= 0:
+            raise HTTPException(status_code=429, detail="Rate limit exceeded")
+        now = time.monotonic()
         q = self._hits[key]
         while q and now - q[0] > window_s:
             q.popleft()
@@ -38,5 +44,5 @@ async def require_auth(
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Unauthorized: Bearer token required")
     token = authorization.removeprefix("Bearer ").strip()
-    if token != expected:
+    if not hmac.compare_digest(token, expected):
         raise HTTPException(status_code=401, detail="Unauthorized")
