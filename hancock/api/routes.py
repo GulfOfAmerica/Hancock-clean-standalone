@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import shutil
 from typing import Any
 
 import httpx
@@ -9,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from hancock import __version__
-from hancock.api.auth import require_auth
+from hancock.api.auth import DEFAULT_RATE_LIMIT_WINDOW_S, require_auth
 from hancock.api.metrics import ERRORS, REQUESTS
 from hancock.backends import get_backend
 from hancock.config import get_settings
@@ -98,8 +99,36 @@ async def health() -> dict[str, Any]:
         "endpoints": [
             "/v1/chat", "/v1/ask", "/v1/triage", "/v1/hunt", "/v1/respond",
             "/v1/code", "/v1/ciso", "/v1/sigma", "/v1/yara", "/v1/ioc", "/v1/webhook",
+            "/v1/readiness",
         ],
     }
+
+@router.get("/v1/readiness")
+async def readiness() -> dict[str, Any]:
+    settings = get_settings()
+    backend = get_backend(settings)
+    bhealth = await backend.health()
+    ready = bool(bhealth.get("ok"))
+    return {
+        "ready": ready,
+        "status": "ready" if ready else "degraded",
+        "service": "hancock",
+        "version": __version__,
+        "auth_configured": bool((settings.hancock_api_key or "").strip()),
+        "webhook_signature_configured": bool((settings.hancock_webhook_secret or "").strip()),
+        "rate_limit": {
+            "limit": settings.hancock_rate_limit,
+            "window_seconds": int(DEFAULT_RATE_LIMIT_WINDOW_S),
+        },
+        "backend": {
+            "name": settings.hancock_llm_backend,
+            "health": bhealth,
+        },
+        "tools": {
+            "nmap": {"available": shutil.which("nmap") is not None},
+        },
+    }
+
 
 
 @router.post("/v1/chat", dependencies=[Depends(require_auth)])

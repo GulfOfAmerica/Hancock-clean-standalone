@@ -115,3 +115,99 @@ def test_rate_limiter_enforces_limit():
     with pytest.raises(Exception) as exc_info:
         limiter.check("10.0.0.1", limit=2, window_s=60.0)
     assert getattr(exc_info.value, "status_code", None) == 429
+
+
+def test_request_id_and_security_headers():
+    client = TestClient(app)
+
+    r_auto = client.get("/health")
+    assert r_auto.status_code == 200
+    auto_id = r_auto.headers.get("X-Request-ID")
+    assert auto_id and len(auto_id) == 32
+    assert r_auto.headers["X-Content-Type-Options"] == "nosniff"
+    assert r_auto.headers["X-Frame-Options"] == "DENY"
+    assert r_auto.headers["Referrer-Policy"] == "no-referrer"
+    assert r_auto.headers["Cache-Control"] == "no-store"
+
+    r_prop = client.get("/health", headers={"X-Request-ID": "req-abc.123_xyz"})
+    assert r_prop.status_code == 200
+    assert r_prop.headers["X-Request-ID"] == "req-abc.123_xyz"
+
+    r_invalid = client.get("/health", headers={"X-Request-ID": "bad id with spaces!"})
+    assert r_invalid.status_code == 200
+    assert r_invalid.headers["X-Request-ID"] != "bad id with spaces!"
+    assert len(r_invalid.headers["X-Request-ID"]) == 32
+
+
+def test_readiness_endpoint_ready_and_degraded(monkeypatch):
+    monkeypatch.setenv("HANCOCK_API_KEY", "test-secret")
+    monkeypatch.setenv("HANCOCK_RATE_LIMIT", "42")
+    monkeypatch.setattr("hancock.api.routes.shutil.which", lambda name: "/usr/bin/nmap" if name == "nmap" else None)
+    get_settings.cache_clear()
+
+    client = TestClient(app)
+    r_ok = client.get("/v1/readiness")
+    assert r_ok.status_code == 200
+    body = r_ok.json()
+    assert body["ready"] is True
+    assert body["status"] == "ready"
+    assert body["auth_configured"] is True
+    assert body["rate_limit"] == {"limit": 42, "window_seconds": 60}
+    assert body["backend"]["health"]["ok"] is True
+    assert body["tools"]["nmap"]["available"] is True
+
+    class _DegradedBackend(_FakeBackend):
+        async def health(self) -> dict[str, object]:
+            return {"ok": False, "backend": "fake", "error": "connection refused"}
+
+    monkeypatch.setattr("hancock.api.routes.get_backend", lambda *a, **kw: _DegradedBackend())
+    monkeypatch.setattr("hancock.api.routes.shutil.which", lambda _name: None)
+    r_deg = client.get("/v1/readiness")
+    assert r_deg.status_code == 200
+    deg = r_deg.json()
+    assert deg["ready"] is False
+    assert deg["status"] == "degraded"
+    assert deg["tools"]["nmap"]["available"] is False
+
+
+def test_rate_limit_headers_and_429_retry_after(monkeypatch):
+    monkeypatch.setenv("HANCOCK_RATE_LIMIT", "2")
+    monkeypatch.setenv("HANCOCK_API_KEY", "secret-token")
+    get_settings.cache_clear()
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer secret-token"}
+
+    r1 = client.post("/v1/ask", json={"question": "q1"}, headers=headers)
+    assert r1.status_code == 200
+    assert r1.headers["X-RateLimit-Limit"] == "2"
+    assert r1.headers["X-RateLimit-Remaining"] == "1"
+    assert r1.headers["X-RateLimit-Window"] == "60"
+
+    r2 = client.post("/v1/ask", json={"question": "q2"}, headers=headers)
+    assert r2.status_code == 200
+    assert r2.headers["X-RateLimit-Remaining"] == "0"
+
+    r3 = client.post("/v1/ask", json={"question": "q3"}, headers=headers)
+    assert r3.status_code == 429
+    assert int(r3.headers["Retry-After"]) >= 1
+    assert r3.headers["X-RateLimit-Limit"] == "2"
+    assert r3.headers["X-RateLimit-Remaining"] == "0"
+
+
+def test_nmap_wrapper_edge_cases(monkeypatch):
+    with pytest.raises(ValueError, match="flag not allowlisted"):
+        run_nmap("127.0.0.1", extra_flags=["--script=vuln"])
+
+    monkeypatch.setattr("hancock.tools.nmap_wrapper.shutil.which", lambda _name: None)
+    with pytest.raises(RuntimeError, match="nmap binary not found"):
+        run_nmap("127.0.0.1", extra_flags=["-sV", "-p80,443"])
+
+    class _Proc:
+        returncode = 1
+        stdout = ""
+        stderr = "permission denied"
+
+    monkeypatch.setattr("hancock.tools.nmap_wrapper.shutil.which", lambda _name: "/usr/bin/nmap")
+    monkeypatch.setattr("hancock.tools.nmap_wrapper.subprocess.run", lambda *a, **kw: _Proc())
+    with pytest.raises(RuntimeError, match="nmap exited 1"):
+        run_nmap("127.0.0.1", extra_flags=["-sT", "-p80"])

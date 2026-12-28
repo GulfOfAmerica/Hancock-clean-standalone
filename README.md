@@ -42,6 +42,7 @@ wsl -d kali-linux -u root -- bash /root/hancock/scripts/bootstrap_kali.sh
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/health` | status |
+| GET | `/v1/readiness` | readiness, auth/rate-limit config, backend & tool availability |
 | GET | `/metrics` | Prometheus |
 | POST | `/v1/chat` | conversational (`mode`) |
 | POST | `/v1/ask` | single-shot |
