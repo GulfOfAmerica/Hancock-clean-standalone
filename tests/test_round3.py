@@ -36,7 +36,7 @@ def _stub(monkeypatch):
 
 def test_version_matches_release_and_pyproject():
     pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
-    assert __version__ == "1.1.0"
+    assert __version__ == "1.2.0"
     assert pyproject["project"]["version"] == __version__
 
 
@@ -44,7 +44,7 @@ def test_cli_version(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
-    assert capsys.readouterr().out.strip() == "hancock 1.1.0"
+    assert capsys.readouterr().out.strip() == "hancock 1.2.0"
 
 
 def test_cli_list_modes(capsys):

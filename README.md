@@ -30,7 +30,7 @@ ollama pull llama3.1:8b # or mistral:7b for ~12GB VRAM comfort
 python -m hancock --server
 # curl http://127.0.0.1:5000/health
 
-python -m hancock --version      # hancock 1.1.0
+python -m hancock --version      # hancock 1.2.0
 python -m hancock --list-modes
 python -m hancock --ask "Summarize PICERL" --mode soc
 ```
