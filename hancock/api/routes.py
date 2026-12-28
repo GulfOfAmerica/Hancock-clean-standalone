@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from hancock import __version__
 from hancock.api.auth import DEFAULT_RATE_LIMIT_WINDOW_S, require_auth
@@ -18,61 +18,123 @@ from hancock.modes import VALID_MODES, normalize_mode, system_prompt
 
 router = APIRouter()
 
+MAX_TEXT_CHARS = 32_000
+
+
+def _non_blank(value: str | None, field: str) -> str | None:
+    """Reject empty/whitespace-only text and oversized payloads with a clear message."""
+    if value is None:
+        return None
+    if not value.strip():
+        raise ValueError(f"{field} must not be empty or whitespace-only")
+    if len(value) > MAX_TEXT_CHARS:
+        raise ValueError(f"{field} exceeds the {MAX_TEXT_CHARS}-character limit")
+    return value
+
+
+def _check_messages(messages: list[dict[str, str]] | None) -> list[dict[str, str]] | None:
+    if messages is None:
+        return None
+    allowed_roles = {"system", "user", "assistant"}
+    for i, msg in enumerate(messages):
+        role = msg.get("role")
+        if role not in allowed_roles:
+            raise ValueError(
+                f"messages[{i}].role must be one of: " + ", ".join(sorted(allowed_roles))
+            )
+        content = msg.get("content")
+        if content is None or not content.strip():
+            raise ValueError(f"messages[{i}].content must not be empty or whitespace-only")
+        if len(content) > MAX_TEXT_CHARS:
+            raise ValueError(f"messages[{i}].content exceeds the {MAX_TEXT_CHARS}-character limit")
+    return messages
+
 
 class ChatBody(BaseModel):
     message: str | None = None
     messages: list[dict[str, str]] | None = None
     mode: str = "auto"
     model: str | None = None
-    temperature: float = 0.2
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+
+    @field_validator("message")
+    @classmethod
+    def _v_message(cls, v: str | None) -> str | None:
+        return _non_blank(v, "message")
+
+    @field_validator("messages")
+    @classmethod
+    def _v_messages(cls, v: list[dict[str, str]] | None) -> list[dict[str, str]] | None:
+        return _check_messages(v)
 
 
-class AskBody(BaseModel):
+class _RequiredText(BaseModel):
+    """Mixin: every required str field must be non-blank and within MAX_TEXT_CHARS."""
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _v_required_text(cls, v: Any, info) -> Any:
+        field = cls.model_fields.get(info.field_name)
+        if isinstance(v, str) and field is not None and field.is_required():
+            return _non_blank(v, info.field_name)
+        return v
+
+
+class AskBody(_RequiredText):
     question: str
     mode: str = "auto"
     model: str | None = None
 
 
-class TriageBody(BaseModel):
+class TriageBody(_RequiredText):
     alert: str
     context: str | None = None
 
 
-class HuntBody(BaseModel):
+class HuntBody(_RequiredText):
     hypothesis: str
     platform: str = Field(default="splunk", description="splunk|elastic|sentinel")
 
 
-class RespondBody(BaseModel):
+class RespondBody(_RequiredText):
     incident: str
 
 
-class CodeBody(BaseModel):
+class CodeBody(_RequiredText):
     prompt: str
     language: str = "python"
 
 
-class CisoBody(BaseModel):
+class CisoBody(_RequiredText):
     question: str
 
 
-class SigmaBody(BaseModel):
+class SigmaBody(_RequiredText):
     description: str
     logsource: str | None = None
 
 
-class YaraBody(BaseModel):
+class YaraBody(_RequiredText):
     description: str
     sample_hints: str | None = None
 
 
-class IocBody(BaseModel):
+class IocBody(_RequiredText):
     indicator: str
 
 
 class WebhookBody(BaseModel):
     alert: str | dict[str, Any]
     source: str | None = None
+
+    @field_validator("alert")
+    @classmethod
+    def _v_alert(cls, v: str | dict[str, Any]) -> str | dict[str, Any]:
+        if isinstance(v, str):
+            _non_blank(v, "alert")
+        elif not v:
+            raise ValueError("alert must not be an empty object")
+        return v
 
 
 async def _complete(mode: str, user_text: str, *, model: str | None = None, temperature: float = 0.2) -> str:

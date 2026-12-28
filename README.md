@@ -29,6 +29,10 @@ ollama pull llama3.1:8b # or mistral:7b for ~12GB VRAM comfort
 
 python -m hancock --server
 # curl http://127.0.0.1:5000/health
+
+python -m hancock --version      # hancock 1.1.0
+python -m hancock --list-modes
+python -m hancock --ask "Summarize PICERL" --mode soc
 ```
 
 Windows PowerShell helper (writes a script, then runs it in Kali):
@@ -58,6 +62,12 @@ wsl -d kali-linux -u root -- bash /root/hancock/scripts/bootstrap_kali.sh
 
 Modes: `pentest|soc|auto|code|ciso|sigma|yara|ioc`  
 Backend: `HANCOCK_LLM_BACKEND=ollama|nvidia|openai` (default `ollama`)
+
+Request validation: required text fields must be non-blank and at most 32,000 characters;
+chat `temperature` must be between 0 and 2. Invalid bodies return HTTP 422.
+
+Each request writes one JSON access-log line to stderr (`request_id`, `method`, `path`,
+`status`, `duration_ms`). Bodies and headers are not logged. Set `HANCOCK_ACCESS_LOG=0` to disable.
 
 ## Safety
 
