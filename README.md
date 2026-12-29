@@ -33,6 +33,7 @@ python -m hancock --server
 python -m hancock --version      # hancock 1.2.0
 python -m hancock --list-modes
 python -m hancock --ask "Summarize PICERL" --mode soc
+python -m hancock --ask "Summarize PICERL" --mode soc --json   # {"mode": "soc", "response": "..."}
 ```
 
 Windows PowerShell helper (writes a script, then runs it in Kali):
@@ -65,6 +66,10 @@ Backend: `HANCOCK_LLM_BACKEND=ollama|nvidia|openai` (default `ollama`)
 
 Request validation: required text fields must be non-blank and at most 32,000 characters;
 chat `temperature` must be between 0 and 2. Invalid bodies return HTTP 422.
+
+`POST /v1/webhook` treats Slack/Teams notification delivery as best-effort: if a configured
+notification URL is unreachable or rejects the message, the failure is logged and the triage
+result is still returned with HTTP 200.
 
 Each request writes one JSON access-log line to stderr (`request_id`, `method`, `path`,
 `status`, `duration_ms`). Bodies and headers are not logged. Set `HANCOCK_ACCESS_LOG=0` to disable.
@@ -115,3 +120,6 @@ pip install -r requirements.txt ruff && pip install -e .
 ruff check hancock tests
 pytest -q
 ```
+
+CLI errors: `--ask` exits 1 with a one-line message if the backend request fails; invalid
+configuration or a server port outside 1–65535 exits 2.

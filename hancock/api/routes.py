@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import shutil
 from typing import Any
 
@@ -339,11 +340,27 @@ async def ioc(body: IocBody) -> dict[str, Any]:
         raise HTTPException(502, str(exc)) from exc
 
 
-async def _notify(url: str, payload: dict[str, Any]) -> None:
+notify_logger = logging.getLogger("hancock.webhook")
+
+
+async def _notify(url: str, payload: dict[str, Any]) -> bool:
+    """Best-effort delivery of a triage notification.
+
+    Returns True when the notification was delivered (2xx) and False otherwise.
+    Failures are logged without the destination URL, which may embed a secret token.
+    """
     if not url:
-        return
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        await client.post(url, json=payload)
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.post(url, json=payload)
+    except httpx.HTTPError as exc:
+        notify_logger.warning("webhook notification failed: %s", exc.__class__.__name__)
+        return False
+    if r.status_code >= 400:
+        notify_logger.warning("webhook notification rejected with HTTP %s", r.status_code)
+        return False
+    return True
 
 
 @router.post("/v1/webhook", dependencies=[Depends(require_auth)])
@@ -368,6 +385,8 @@ async def webhook(request: Request, body: WebhookBody) -> dict[str, Any]:
         ERRORS.labels("/v1/webhook").inc()
         raise HTTPException(502, str(exc)) from exc
     notify = {"text": f"[Hancock] webhook triage\n{result[:3500]}"}
+    # Notification delivery is best-effort: the triage already succeeded, so a Slack/Teams
+    # outage must not turn this response into an error.
     await _notify(settings.hancock_slack_webhook, notify)
     await _notify(settings.hancock_teams_webhook, {"text": notify["text"]})
     return {"mode": "soc", "response": result}
